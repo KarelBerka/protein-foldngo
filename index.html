@@ -8,6 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="./protein-emoji.svg" />
   <link rel="icon" type="image/png" sizes="72x72" href="./protein-emoji.png" />
   <link rel="apple-touch-icon" href="./protein-emoji.png" />
+  <script src="analytics.js" data-game="protein-foldngo" defer></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root {
@@ -3928,6 +3929,7 @@
 
       renderCustomPanel();
       renderAll();
+      if (typeof trackLevelStart === 'function') trackLevelStart('custom', true);
     }
 
     function setCustomFeedback(type, text = '') {
@@ -4228,6 +4230,7 @@
       selectedPieceId = lvl.pieces[0] || null;
       hoverCell = null;
       renderAll();
+      trackLevelStart(levelId, true);
     }
 
     function selectVariant(vKey) {
@@ -4272,10 +4275,38 @@
     const levelState = {};
     let hoverCell = null;
 
+    const analyticsStartedKeys = new Set();
+    const analyticsCompletedKeys = new Set();
+    const solutionRevealed = {};
+
+    function getAnalyticsLevelId(levelId) {
+      if (levelId === 'custom') {
+        const cid = customProteinState.canonicalId || customProteinState.query || '';
+        return cid ? `custom:${cid}` : 'custom';
+      }
+      return levelId;
+    }
+
+    function getAnalyticsRunKey(levelId) {
+      const base = getAnalyticsLevelId(levelId);
+      const vKey = activeVariant[levelId] || 'A';
+      return `${base}:${vKey}`;
+    }
+
+    function trackLevelStart(levelId, force = false) {
+      if (!window.GameAnalytics) return;
+      const key = getAnalyticsRunKey(levelId);
+      if (!force && analyticsStartedKeys.has(key)) return;
+      analyticsStartedKeys.add(key);
+      window.GameAnalytics.start(getAnalyticsLevelId(levelId));
+    }
+
     function initLevelState(levelId) {
       const rots = {};
       LEVELS[levelId].pieces.forEach(pid => { rots[pid] = 0; });
       levelState[levelId] = { placed: {}, rots };
+      solutionRevealed[levelId] = false;
+      analyticsCompletedKeys.delete(getAnalyticsRunKey(levelId));
     }
     LEVEL_ORDER.forEach(initLevelState);
     initLevelState('custom');
@@ -4327,6 +4358,7 @@
       if (customPanel) customPanel.classList.toggle('hidden', levelId !== 'custom');
       if (levelId === 'custom') renderCustomPanel();
       renderAll();
+      if (levelId !== 'custom') trackLevelStart(levelId);
       if (levelId === 'custom' && !customProteinState.loaded && !customProteinState.loading && !skipAutoLoad) {
         loadCustomProtein('4HHB');
       }
@@ -4380,6 +4412,7 @@
       selectedPieceId = LEVELS[currentLevelId].pieces[0];
       hoverCell = null;
       renderAll();
+      trackLevelStart(currentLevelId, true);
     }
 
     function hintOnePiece() {
@@ -4407,6 +4440,7 @@
     function showSolution() {
       const lvl = LEVELS[currentLevelId];
       const st = levelState[currentLevelId];
+      solutionRevealed[currentLevelId] = true;
       st.placed = {};
       lvl.pieces.forEach(pid => {
         st.placed[pid] = { ...lvl.solution[pid] };
@@ -4496,6 +4530,7 @@
       const rot = st.rots[selectedPieceId];
       const check = findBestPlacement(currentLevelId, selectedPieceId, rot, r, c);
       if (check.ok) {
+        trackLevelStart(currentLevelId);
         st.placed[selectedPieceId] = { rot, dr: check.dr, dc: check.dc };
         selectedPieceId = lvl.pieces.find(pid => !st.placed[pid]) || null;
         hoverCell = null;
@@ -5129,6 +5164,13 @@
           ? d.statusBondPrefix(ev.bonds.map(b => b.type === 'SS' ? d.bondSS : d.bondSalt(b.label)).join(', '))
           : '';
         msg.textContent = d.statusPerfectMsg(ev.total, bondText);
+        if (!solutionRevealed[currentLevelId] && window.GameAnalytics) {
+          const runKey = getAnalyticsRunKey(currentLevelId);
+          if (!analyticsCompletedKeys.has(runKey)) {
+            analyticsCompletedKeys.add(runKey);
+            window.GameAnalytics.complete(getAnalyticsLevelId(currentLevelId));
+          }
+        }
       } else if (ev.wrongActive > 0) {
         const reqSym = formatActiveSym(getBoardActiveReqAA(LEVELS[currentLevelId].board));
         badge.textContent = d.statusMissingActiveBadgeFor ? d.statusMissingActiveBadgeFor(reqSym) : d.statusMissingActiveBadge;
